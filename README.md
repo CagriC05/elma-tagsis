@@ -53,6 +53,17 @@ Sayfanın üstündeki **Gıda / model** listesinden analiz edilecek gıdanın mo
 - **Herkes için:** ilgili model dosyasını `docs/` altında güncelleyin (yeni gıda ise `docs/models.json`'a ekleyin) ve depoya gönderin.
 - **Yalnızca kendi tarayıcınızda:** sayfadaki *Yeni model yükle (.json)* düğmesiyle; yüklenen modeller tarayıcıda saklanır, *Kayıtlı modeller* listesinden sürümler arasında geçiş yapılabilir veya yerleşik modele dönülebilir. Yüklenen dosya yapısal olarak doğrulanır ve örnek bir spektrumla sınanır.
 
+## Analiz kayıtları (dönemsel sayım)
+
+Her analizde numune başına bir satır, laboratuvarın Google E-Tablolar'daki kayıt tablosuna yazılır: zaman, gıda/model, dosya adı, dosya parmak izi (SHA-256 kısaltması), karar, tür, oran, ölçüm tarihi, cihaz, red/uyarı nedeni. **Spektrum gönderilmez.** Aynı dosya tekrar yüklenirse *Tekrar = evet* işaretlenir ve özetlerde sayılmaz. Bağlantı yoksa kayıt tarayıcıda bekletilir, sonraki açılışta gönderilir. Model değiştirip yeniden analiz etmek yeni kayıt oluşturmaz.
+
+Kurulum (bir kez):
+1. Google E-Tablolar'da yeni tablo açın → *Uzantılar → Apps Komut Dosyası* → `tools/kayit_tablosu.gs` içeriğini yapıştırıp kaydedin.
+2. Üstteki fonksiyon listesinden `kurulum`'u seçip *Çalıştır* (izinleri onaylayın). *Kayıtlar* ve *Özet* (aylık / çeyreklik / yıllık sayımlar) sayfaları oluşur.
+3. *Dağıt → Yeni dağıtım → Web uygulaması*; *Yürüten: Ben*, *Erişimi olan: Herkes* → *Dağıt*. Çıkan `.../exec` adresini `docs/config.json` içindeki `kayit_url` alanına yazın.
+
+`kayit_url` boşsa kayıt tutulmaz. Bu adres yalnızca satır ekleyebilir; kayıtları okuyamaz ya da silemez.
+
 ## Rapor
 
 *Raporu PDF olarak kaydet* düğmesi yazdırma penceresini açar (hedef: "PDF olarak kaydet"). Rapor; tarih, analist, not, model sürümü, özet tablo ve her numune için ölçüm parametreleri, karar yolu, kontrol sonuçları ve uyarıları içerir. *CSV indir* aynı bilgileri tablo olarak verir.
@@ -85,7 +96,9 @@ Biçim dosya uzantısından değil içeriğinden tanınır. Spektrum en az 850�
 ## Depo yapısı
 
 ```
-docs/          GitHub Pages: index.html, app.js, engine.js (hesap motoru), model.json (eğitilmiş modeller + kabul kriterleri)
+docs/          GitHub Pages: index.html, app.js, engine.js (hesap motoru), model.json (eğitilmiş modeller + kabul kriterleri),
+               models.json (gıda listesi), config.json (analiz kayıt adresi)
+tools/         kayit_tablosu.gs: analiz kayıt tablosu için Google Apps Script
 train/         Model eğitimi (Python, PyTorch-ROCm GPU)
   build_dataset.py   ham .spa/.tsv dosyalarından temiz veri seti (+ .spa ölçüm parametreleri)
   spa_meta.py        .spa başlığından ölçüm parametrelerini okur

@@ -153,6 +153,60 @@
       $("#model-msg").innerHTML = `<span class="warn">Model yüklenemedi: ${esc(err.message)}</span>`;
     }
   });
+  // ================================================================ analiz kaydı (Google E-Tablolar)
+  // docs/config.json → { "kayit_url": "https://script.google.com/macros/s/.../exec" }. Boşsa kayıt tutulmaz.
+  // Spektrum gönderilmez; numune başına tarih, dosya adı, parmak izi (SHA-256 kısaltması) ve sonuç gönderilir.
+  const LOG = {
+    url: "",
+    key: "kayitKuyrugu",
+    queue() { try { return JSON.parse(localStorage.getItem(this.key) || "[]"); } catch (e) { return []; } },
+    save(q) { try { localStorage.setItem(this.key, JSON.stringify(q.slice(-5000))); } catch (e) { /* özel pencere */ } },
+    async init() {
+      try { this.url = ((await fetch("config.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : {})).kayit_url || "").trim(); }
+      catch (e) { this.url = ""; }
+      if (this.url) {
+        $("#foot").textContent = "Hesaplamalar tarayıcınızda yapılır; spektrumlar hiçbir yere gönderilmez. Her analiz için yalnızca kayıt (tarih, dosya adı, sonuç) laboratuvarın analiz kayıt tablosuna yazılır.";
+        this.flush();
+      }
+    },
+    add(rows) {
+      if (!this.url || !rows.length) return;
+      this.save(this.queue().concat(rows));
+      return this.flush();
+    },
+    async flush() {
+      const q = this.queue();
+      if (!this.url || !q.length) return 0;
+      const batch = q.slice(0, 400);
+      try {
+        // text/plain + no-cors: Apps Script'e ön kontrol (preflight) olmadan gider
+        await fetch(this.url, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ rows: batch }) });
+        this.save(this.queue().slice(batch.length));
+        if (q.length > batch.length) return this.flush();
+        return q.length;
+      } catch (e) {
+        return -1;   // bağlantı yok: kuyrukta kalır, sonraki analizde ya da sayfa açılışında yeniden denenir
+      }
+    },
+  };
+
+  async function fingerprint(buf) {
+    try {
+      const h = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+      return Array.from(h.slice(0, 12), b => b.toString(16).padStart(2, "0")).join("");
+    } catch (e) { return ""; }
+  }
+
+  const VERDICT_TR = { otantik: "otantik", supheli: "şüpheli", tagsisli: "tağşişli", reddedildi: "ölçüm reddi" };
+  function logRow(r, hash) {
+    const x = r.res || {}, m = r.meta || {};
+    return { product: productOf(MODEL), version: MODEL.version, file: r.name, hash,
+      verdict: r.error ? "hata" : VERDICT_TR[x.verdict] || x.verdict, type: adulterLike(x) ? (MODEL.labels && MODEL.labels[x.cls]) || x.cls : "",
+      level: adulterLike(x) ? x.level : null, interval: adulterLike(x) ? x.interval : null, low: !!x.lowConfidence,
+      measured: m.collected || "", serial: m.serial || "",
+      reason: r.error || (x.verdict === "reddedildi" ? x.rejectReasons.join("; ") : (x.warnings || []).join("; ")) };
+  }
+
   // ================================================================ dosya yükleme ve analiz
   const drop = $("#drop"), input = $("#file");
   ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
@@ -170,23 +224,34 @@
     $("#status").textContent = "Model hazırlanıyor…";
     await READY;
     if (!MODEL) { $("#status").textContent = "Önce bir model yükleyin."; return; }
+    const log = [];
     for (const f of files) {
       $("#status").textContent = f.name + " işleniyor…";
       await new Promise(r => setTimeout(r, 0));
+      let buf = null, hash = "";
       try {
-        const specs = E.readAny(await f.arrayBuffer());
+        buf = await f.arrayBuffer();
+        hash = await fingerprint(buf);
+        const specs = E.readAny(buf);
         specs.forEach((s, i) => {
           const r = { name: s.name || (specs.length > 1 ? `${f.name} #${i + 1}` : f.name), meta: s.meta || null,
             full: E.toGrid(s.x, s.y, MODEL.grid), time: new Date() };
           analyzeRow(r);
           rows.push(r);
+          log.push(logRow(r, specs.length > 1 && hash ? `${hash}-${i + 1}` : hash));
         });
       } catch (err) {
-        rows.push({ name: f.name, error: err.message, time: new Date() });
+        const r = { name: f.name, error: err.message, time: new Date() };
+        rows.push(r);
+        log.push(logRow(r, hash));
       }
     }
     $("#status").textContent = rows.length + " spektrum analiz edildi.";
     render();
+    if (LOG.url) {
+      const sent = await LOG.add(log);
+      if (sent < 0) $("#status").textContent += ` Analiz kaydı gönderilemedi; bağlantı gelince otomatik gönderilecek (${LOG.queue().length} kayıt bekliyor).`;
+    }
   }
 
   const verdictTag = x => x.verdict === "reddedildi" ? '<span class="tag rej">Reddedildi</span>'
@@ -370,5 +435,5 @@
     "Modeller tek laboratuvarın 2025 örnekleriyle ve her adulterantın sınırlı sayıda lotuyla kurulmuştur; farklı cihaz, bölge, çeşit ya da adulterant lotlarında performans düşebilir. İki adulterantın karışımı modellenmemiştir. Sonuçlar tarama amaçlıdır; resmi karar için doğrulayıcı analizlerle desteklenmelidir.",
   ];
 
-  const READY = boot();
+  const READY = boot().then(() => LOG.init());
 })();
